@@ -1,9 +1,11 @@
+import { accountSession } from './session'
+
 const TokenKey = 'access_token'
 const OidcCode = 'oidc_code'
 const OidcCodeExpiry = 'oidc_code_expiry';
 
 export function getToken () {
-  return localStorage.getItem(TokenKey)
+  return accountSession.token()
 }
 
 export function setToken (token) {
@@ -11,9 +13,7 @@ export function setToken (token) {
 }
 
 export function removeToken () {
-  localStorage.removeItem('option:local:access_token')
-  localStorage.removeItem('option:local:user_info')
-  return localStorage.removeItem(TokenKey)
+  accountSession.clear()
 }
 
 // 设置 code，并存储当前时间戳（单位：毫秒）
@@ -42,4 +42,5 @@ export function getCode() {
 export function removeCode() {
   localStorage.removeItem(OidcCode);
   localStorage.removeItem(OidcCodeExpiry);
+  localStorage.removeItem('oidc_session_generation');
 }

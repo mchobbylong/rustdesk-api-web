@@ -50,6 +50,16 @@ function fixture (options = {}) {
       }
     },
   }
+  context.accountSession = {
+    token: () => storage.get('access_token') || '',
+    version: () => storage.get('access_token') || '',
+    ensureToken: async () => storage.get('access_token') || '',
+    current: () => null,
+    clear: () => { for (const name of ['access_token', 'option:local:access_token', 'option:local:user_info']) storage.delete(name) },
+  }
+  context.checkSessionGeneration = generation => {
+    if (generation !== context.accountSession.version()) throw new Error('Account changed')
+  }
   vm.createContext(context)
   vm.runInContext(openFunction, context)
   return { context, storage, alerts, requests, popup, config }
@@ -97,7 +107,7 @@ for (const [name, options] of [
 test('backend logout clears the synchronized Web Client credentials', () => {
   const f = fixture()
   const auth = readFileSync(new URL('../src/utils/auth.js', import.meta.url), 'utf8')
-  vm.runInContext(auth.replaceAll('export function ', 'function '), f.context)
+  vm.runInContext(auth.replace(/^import .*\n/gm, '').replaceAll('export function ', 'function '), f.context)
   f.context.removeToken()
   assert.equal(f.storage.has('access_token'), false)
   assert.equal(f.storage.has('option:local:access_token'), false)

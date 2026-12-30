@@ -36,6 +36,7 @@
   import { register } from '@/api/user'
   import { useUserStore } from '@/store/user'
   import { useAppStore } from '@/store/app'
+  import { accountSession } from '@/utils/session'
 
   const router = useRouter()
   const userStore = useUserStore()
@@ -74,11 +75,12 @@
     if (!v) {
       return
     }
+    const generation = accountSession.beginLogin()
     const res = await register(form).catch(_ => false)
     if (!res) {
       return
     }
-    userStore.saveUserData(res.data)
+    userStore.saveUserData(res.data, generation)
     useAppStore().loadConfig()
     ElMessage.success('Submit')
     router.push('/')

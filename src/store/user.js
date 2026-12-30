@@ -1,9 +1,10 @@
 import { defineStore, acceptHMRUpdate } from 'pinia'
 import { current, login, logout as endSession } from '@/api/user'
-import { getToken, setToken, removeToken, setCode, removeCode } from '@/utils/auth'
+import { getToken, setToken, setCode, removeCode } from '@/utils/auth'
 import { useRouteStore } from '@/store/router'
 import { useAppStore } from '@/store/app'
 import { oidcAuth, oidcQuery } from '@/api/login'
+import { accountSession, checkSessionGeneration } from '@/utils/session'
 
 export const useUserStore = defineStore({
   id: 'user',
@@ -19,24 +20,28 @@ export const useUserStore = defineStore({
 
   actions: {
     logout () {
-      const token = this.token || getToken()
-      removeToken()
+      const token = getToken()
+      const revoked = accountSession.logout()
       removeCode()
       this.$patch({
         name: '',
         role: {},
+        token: '',
       })
       // Resolves once the server has deleted the session, or failed to.
-      return token ? endSession(token) : Promise.resolve()
+      return Promise.all([revoked, token ? endSession(token) : Promise.resolve()])
     },
 
-    saveUserData (userData) {
+    saveUserData (userData, generation) {
       // useAppStore().getAppConfig()
-      setToken(userData.token)
+      if (generation !== undefined && !accountSession.acceptLogin(userData, true, generation)) {
+        throw new Error('登录账号已变化，请重试')
+      }
+      setToken(getToken() || userData.token)
       //
       localStorage.setItem('user_info', JSON.stringify({ name: userData.username }))
       this.$patch({
-        ...userData,
+        ...userData, token: getToken(),
       })
       if (userData.route_names && userData.route_names.length) {
         useRouteStore().addRoutes(userData.route_names)
@@ -44,12 +49,13 @@ export const useUserStore = defineStore({
     },
 
     async login (form) {
+      const generation = accountSession.beginLogin()
       const res = await login(form).catch(e => e)
-      console.log('login', res)
-      if (!res.code) {
+      checkSessionGeneration(generation)
+      if (res && res.code === 0) {
         useAppStore().loadConfig()
         const userData = res.data
-        this.saveUserData(userData)
+        this.saveUserData(userData, generation)
         return userData
       } else {
         return Promise.reject(res)
@@ -60,9 +66,8 @@ export const useUserStore = defineStore({
       if (res) {
         useAppStore().loadConfig()
         const userData = res.data
-        setToken(userData.token)
         this.$patch({
-          ...userData,
+          ...userData, token: getToken(),
         })
         useRouteStore().addRoutes(userData.route_names)
         return userData
@@ -70,6 +75,7 @@ export const useUserStore = defineStore({
       return false
     },
     async oidc (provider, platform, browser) {
+      const generation = accountSession.beginLogin()
       // oidc data need to be implement
       const data = {
         deviceInfo: {
@@ -83,8 +89,10 @@ export const useUserStore = defineStore({
       }
       const res = await oidcAuth(data).catch(_ => false)
       if (res) {
+        checkSessionGeneration(generation)
         const { code, url } = res.data
         setCode(code)
+        localStorage.setItem('oidc_session_generation', generation)
         if (provider == 'webauth') {
           window.open(url)
         } else {
@@ -93,13 +101,16 @@ export const useUserStore = defineStore({
       }
     },
     async query (code) {
+      const generation = localStorage.getItem('oidc_session_generation')
+      if (!generation) return false
+      checkSessionGeneration(generation)
       const params = { 'code': code, uuid: '' }
       const res = await oidcQuery(params).catch(_ => false)
       if (res) {
         removeCode()
         useAppStore().loadConfig()
         const userData = res.data
-        this.saveUserData(userData)
+        this.saveUserData(userData, generation)
         return userData
       }
       return false

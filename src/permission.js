@@ -7,6 +7,7 @@ import NProgress from 'nprogress' // progress bar
 import 'nprogress/nprogress.css'
 import { useAppStore } from '@/store/app' // progress bar style
 import { T } from '@/utils/i18n'
+import { accountSession } from '@/utils/session'
 
 NProgress.configure({ showSpinner: false }) // NProgress Configuration
 
@@ -36,6 +37,11 @@ router.beforeEach(async (to, from, next) => {
     if (!userStore.route_names.length) {
       const info = await userStore.info()
       if (!info) {
+        if (accountSession.current()?.refresh_token) {
+          NProgress.done()
+          next(false)
+          return
+        }
         userStore.logout()
         next(`/login?redirect=${to.path}`)
       } else {

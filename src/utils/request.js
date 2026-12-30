@@ -4,6 +4,7 @@ import { getToken, removeToken } from '@/utils/auth'
 import { useUserStore } from '@/store/user'
 import { pinia } from '@/store'
 import { useAppStore } from '@/store/app'
+import { accountSession, checkSessionGeneration } from '@/utils/session'
 
 // create an axios instance
 const service = axios.create({
@@ -14,13 +15,20 @@ const service = axios.create({
 
 // request interceptor
 service.interceptors.request.use(
-  config => {
+  async config => {
     if (!config.headers) {
       config.headers = {}
     }
-    const userStore = useUserStore(pinia)
-
-    const token = userStore.token || getToken()
+    const generation = accountSession.version()
+    const signingIn = /^\/(login|oidc\/auth(?:-query)?|user\/register)$/.test(config.url)
+    let token = getToken()
+    if (token && !signingIn) {
+      token = await accountSession.ensureToken()
+      checkSessionGeneration(generation)
+    }
+    config._sessionGeneration = generation
+    config._sessionToken = signingIn ? '' : token
+    config.headers['X-RustDesk-Session'] = 'refresh-v1'
     if (token) {
       config.headers['api-token'] = token
     }
@@ -52,8 +60,13 @@ service.interceptors.response.use(
    * Here is just an example
    * You can also judge the status by HTTP Status Code
    */
-  response => {
+  async response => {
     const res = response.data
+    checkSessionGeneration(response.config._sessionGeneration)
+    if (res.code === 403) {
+      const retry = await retrySession(response.config)
+      if (retry) return retry
+    }
 
     // for the endpoint /login-options
     // I'm not sure if this is a good idea
@@ -78,7 +91,14 @@ service.interceptors.response.use(
       return res
     }
   },
-  error => {
+  async error => {
+    if (error.config && error.config._sessionGeneration !== undefined) {
+      checkSessionGeneration(error.config._sessionGeneration)
+      if ([401, 403].includes(error.response?.status)) {
+        const retry = await retrySession(error.config)
+        if (retry) return retry
+      }
+    }
     if (error.code === 'ECONNABORTED'
       && error.message.indexOf('timeout') > -1) {
       error.message = 'Connection Time Out!'
@@ -91,5 +111,17 @@ service.interceptors.response.use(
     return Promise.reject(error)
   },
 )
+
+async function retrySession (config) {
+  if (!config._sessionToken || config._sessionRetry) return null
+  const token = await accountSession.ensureToken(true, config._sessionToken)
+  checkSessionGeneration(config._sessionGeneration)
+  if (!token || token === config._sessionToken) return null
+  return service({ ...config, _sessionRetry: true })
+}
+
+for (const event of ['storage', 'rustdesk-session']) {
+  window.addEventListener(event, () => { useUserStore(pinia).token = getToken() })
+}
 
 export default service

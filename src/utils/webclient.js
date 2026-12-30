@@ -4,6 +4,7 @@ import * as message from '@/utils/webclient/message'
 import { ElMessageBox } from 'element-plus'
 import { T } from '@/utils/i18n'
 import { useAppStore } from '@/store/app'
+import { accountSession, checkSessionGeneration } from '@/utils/session'
 
 
 
@@ -19,7 +20,7 @@ export const toWebClientLink = async (row) => {
         api.username || api.password || api.pathname !== '/' || api.search || api.hash) {
       throw new Error('请从与 API Server 相同的 HTTPS 域名登录后台')
     }
-    const token = localStorage.getItem('access_token')
+    let token = accountSession.token()
     localStorage.removeItem('option:local:access_token')
     localStorage.removeItem('option:local:user_info')
     if (!token) throw new Error('请先登录管理后台')
@@ -31,6 +32,10 @@ export const toWebClientLink = async (row) => {
     popup = window.open('about:blank', '_blank')
     if (!popup) throw new Error('请允许此站点打开 Web Client 窗口')
     popup.opener = null
+    const generation = accountSession.version()
+    token = await accountSession.ensureToken()
+    checkSessionGeneration(generation)
+    if (!token) throw new Error('请先登录管理后台')
     const controller = new AbortController()
     timer = setTimeout(() => controller.abort(), 10000)
     const response = await fetch(`${api.origin}/api/user/info`, {
@@ -45,9 +50,11 @@ export const toWebClientLink = async (row) => {
     if (!user || typeof user.name !== 'string' || !user.name || user.error) {
       throw new Error('用户信息响应无效，请检查 API')
     }
-    if (localStorage.getItem('access_token') !== token) {
+    checkSessionGeneration(generation)
+    if (!accountSession.current() && localStorage.getItem('access_token') !== token) {
       throw new Error('登录账号已变化，请重新打开 Web Client')
     }
+    token = accountSession.token()
     if (popup.closed) throw new Error('Web Client 窗口已关闭')
 
     localStorage.setItem('custom-rendezvous-server', config.id_server)
